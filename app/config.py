@@ -4,7 +4,7 @@ import tomllib
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 
 def get_project_root() -> Path:
@@ -57,6 +57,13 @@ class SearchSettings(BaseModel):
     country: str = Field(
         default="us",
         description="Country code for search results (e.g., us, cn, uk)",
+    )
+    webrouter_provider: Optional[str] = Field(
+        default=None,
+        description="Backend for the WebRouter engine (e.g., tavily, exa); WebRouter picks one if unset",
+    )
+    webrouter_provider_keys: Dict[str, SecretStr] = Field(
+        default_factory=dict, description="Explicit API keys for WebRouter backends"
     )
 
 
