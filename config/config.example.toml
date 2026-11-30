@@ -93,8 +93,10 @@ temperature = 0.0                          # Controls randomness for vision mode
 # Country code for search results. Options: "us" (United States), "cn" (China), etc.
 #country = "us"
 # Backend for the WebRouter engine, e.g. "tavily" or "exa". WebRouter picks one if unset and needs no API key;
-# provider keys are read from the environment (e.g. TAVILY_API_KEY). See https://docs.webrouter.net
+# environment credentials are ignored. See https://docs.webrouter.net
 #webrouter_provider = ""
+# Optional explicit keys by backend; omit for keyless search.
+#webrouter_provider_keys = {}
 
 
 ## Sandbox configuration

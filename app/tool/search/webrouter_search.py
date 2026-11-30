@@ -12,9 +12,9 @@ class WebRouterSearchEngine(WebSearchEngine):
 
     WebRouter puts one interface in front of many search APIs and falls back
     across them. It needs no API key: with none set it uses its keyless route.
-    A provider key in the process environment (for example TAVILY_API_KEY or
-    EXA_API_KEY) adds that backend. `webrouter_provider` in the `[search]`
-    config section pins one backend by name.
+    Process environment credentials are ignored. Optional explicit keys in
+    `webrouter_provider_keys` add credentialed backends. `webrouter_provider`
+    in the `[search]` config section pins one backend by name.
     """
 
     provider: Optional[str] = Field(
@@ -38,7 +38,17 @@ class WebRouterSearchEngine(WebSearchEngine):
             # reaches this engine.
             from web_router import WebRouter
 
-            self._router = WebRouter()
+            from app.config import config
+
+            keys = getattr(config.search_config, "webrouter_provider_keys", {})
+            self._router = WebRouter(
+                use_environment=False,
+                provider_config={
+                    name: {"api_key": key.get_secret_value()}
+                    for name, key in keys.items()
+                    if key.get_secret_value()
+                },
+            )
         return self._router
 
     def _search(
@@ -80,7 +90,7 @@ class WebRouterSearchEngine(WebSearchEngine):
         try:
             response = self._search(query, num_results, regional)
         except Exception as e:
-            logger.warning(f"WebRouter search failed: {e}")
+            logger.warning(f"WebRouter search failed ({type(e).__name__})")
             return []
 
         return [

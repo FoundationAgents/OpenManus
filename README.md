@@ -148,6 +148,21 @@ base_url = "https://api.openai.com/v1"
 api_key = "sk-..."  # Replace with your actual API key
 ```
 
+### WebRouter search
+
+[WebRouter](https://docs.webrouter.net) is available as the last search fallback,
+or set `engine = "WebRouter"` in `[search]` to use it first. It needs no API key
+and ignores provider credentials in the process environment. This integration
+requires WebRouter 0.17 or later in the 0.17 series.
+
+To select a backend, set `webrouter_provider` in `[search]`. For credentialed
+backends, provide only the keys you intend to use in the optional
+`webrouter_provider_keys` TOML table (backend name to API key). These values are
+masked by the settings model and passed explicitly to WebRouter. Protect this
+configuration file as you would the existing LLM credentials. Leave the table
+empty for keyless operation; a credentialed backend selected without a key
+returns no results rather than inheriting a server key.
+
 ## Quick Start
 
 One line for run OpenManus:

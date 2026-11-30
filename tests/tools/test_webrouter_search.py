@@ -152,7 +152,7 @@ def test_router_built_once(search_config, monkeypatch):
 
     built = []
 
-    def fake_router():
+    def fake_router(**kwargs):
         built.append(1)
         return FakeRouter()
 
@@ -193,3 +193,81 @@ def test_used_when_listed_as_fallback(search_config):
     search_config(engine="Google", fallback_engines=["WebRouter", "Bing"])
     order = web_search.WebSearch()._get_engine_order()
     assert order[:3] == ["google", "webrouter", "bing"]
+
+
+def test_environment_key_is_not_eligible_or_sent(search_config, monkeypatch):
+    import httpx
+    from web_router import SearchRequest
+
+    monkeypatch.setenv("EXA_API_KEY", "synthetic-environment-key")
+    requests = []
+    transport = httpx.MockTransport(
+        lambda request: requests.append(request) or httpx.Response(500, request=request)
+    )
+    monkeypatch.setattr(
+        httpx.Client,
+        "send",
+        lambda self, request, **kwargs: transport.handle_request(request),
+    )
+    engine = WebRouterSearchEngine(provider="exa")
+    router = engine._get_router()
+    try:
+        auto = router.get_provider("auto")
+        assert "exa" not in [
+            name for _, name in auto._eligible(SearchRequest(query="q"))
+        ]
+        assert engine.perform_search("q") == []
+        assert requests == []
+    finally:
+        router.close()
+
+
+def test_explicit_key_is_sent_and_masked(search_config, monkeypatch):
+    import httpx
+    from web_router import SearchRequest
+
+    monkeypatch.setenv("EXA_API_KEY", "synthetic-environment-key")
+    search_config(
+        webrouter_provider="exa",
+        webrouter_provider_keys={"exa": "synthetic-explicit-key"},
+    )
+    settings = config.search_config
+    assert "synthetic-explicit-key" not in repr(settings)
+    assert "synthetic-explicit-key" not in settings.model_dump_json()
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        assert request.headers["x-api-key"] == "synthetic-explicit-key"
+        return httpx.Response(
+            200,
+            json={"results": [{"url": "https://example.com", "title": "Example"}]},
+            request=request,
+        )
+
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(
+        httpx.Client,
+        "send",
+        lambda self, request, **kwargs: transport.handle_request(request),
+    )
+    engine = WebRouterSearchEngine()
+    router = engine._get_router()
+    try:
+        auto = router.get_provider("auto")
+        assert "exa" in [name for _, name in auto._eligible(SearchRequest(query="q"))]
+        assert engine.perform_search("q")[0].url == "https://example.com"
+        assert len(requests) == 1
+        assert "provider_keys" not in str(web_search.WebSearch().parameters)
+    finally:
+        router.close()
+
+
+def test_failure_does_not_log_credential_values(search_config, monkeypatch):
+    from app.tool.search.webrouter_search import logger
+
+    messages = []
+    monkeypatch.setattr(logger, "warning", messages.append)
+    router = FakeRouter(error=RuntimeError("synthetic-explicit-key"))
+    assert engine_with(router).perform_search("q") == []
+    assert messages == ["WebRouter search failed (RuntimeError)"]
