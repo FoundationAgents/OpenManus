@@ -20,7 +20,10 @@ class ToolCollection:
         return iter(self.tools)
 
     def to_params(self) -> List[Dict[str, Any]]:
-        return [tool.to_param() for tool in self.tools]
+        # Sort by tool name so dynamic MCP connection order never invalidates LLM prefix caches.
+        return [
+            tool.to_param() for tool in sorted(self.tools, key=lambda tool: tool.name)
+        ]
 
     async def execute(
         self, *, name: str, tool_input: Dict[str, Any] = None
