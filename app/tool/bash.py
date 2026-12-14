@@ -1,6 +1,7 @@
 import asyncio
 import os
 from typing import Optional
+from uuid import uuid4
 
 from app.exceptions import ToolError
 from app.tool.base import BaseTool, CLIResult
@@ -20,13 +21,13 @@ class _BashSession:
     _process: asyncio.subprocess.Process
 
     command: str = "/bin/bash"
-    _output_delay: float = 0.2  # seconds
     _timeout: float = 120.0  # seconds
     _sentinel: str = "<<exit>>"
 
     def __init__(self):
         self._started = False
-        self._timed_out = False
+        self._requires_restart = False
+        self._run_lock = asyncio.Lock()
 
     async def start(self):
         if self._started:
@@ -41,6 +42,10 @@ class _BashSession:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        assert self._process.stdin
+        # Completion markers must survive user commands such as `exec 2>&1`.
+        self._process.stdin.write(b"exec 9>&1 8>&2\n")
+        await self._process.stdin.drain()
 
         self._started = True
 
@@ -54,6 +59,24 @@ class _BashSession:
 
     async def run(self, command: str):
         """Execute a command in the bash shell."""
+        async with self._run_lock:
+            return await self._run_command(command)
+
+    async def _read_until_marker(self, reader: asyncio.StreamReader, marker: bytes):
+        output = bytearray()
+        while True:
+            chunk = await reader.read(65536)
+            if not chunk:
+                raise ToolError(
+                    "bash output stream closed before command completion and must be restarted"
+                )
+            search_start = max(0, len(output) - len(marker) + 1)
+            output.extend(chunk)
+            index = output.find(marker, search_start)
+            if index >= 0:
+                return bytes(output[:index])
+
+    async def _run_command(self, command: str):
         if not self._started:
             raise ToolError("Session has not started.")
         if self._process.returncode is not None:
@@ -61,9 +84,9 @@ class _BashSession:
                 system="tool must be restarted",
                 error=f"bash has exited with returncode {self._process.returncode}",
             )
-        if self._timed_out:
+        if self._requires_restart:
             raise ToolError(
-                f"timed out: bash has not returned in {self._timeout} seconds and must be restarted",
+                "bash did not complete its previous command and must be restarted",
             )
 
         # we know these are not None because we created the process with PIPEs
@@ -71,46 +94,49 @@ class _BashSession:
         assert self._process.stdout
         assert self._process.stderr
 
-        # send command to the process
-        self._process.stdin.write(
-            command.encode() + f"; echo '{self._sentinel}'\n".encode()
-        )
-        await self._process.stdin.drain()
-
-        # read output from the process, until the sentinel is found
+        marker = f"{self._sentinel}{uuid4().hex}"
+        delimiter = f"\n{marker}\n".encode()
+        readers = [
+            asyncio.create_task(
+                self._read_until_marker(self._process.stdout, delimiter)
+            ),
+            asyncio.create_task(
+                self._read_until_marker(self._process.stderr, delimiter)
+            ),
+        ]
         try:
             async with asyncio.timeout(self._timeout):
-                while True:
-                    await asyncio.sleep(self._output_delay)
-                    # if we read directly from stdout/stderr, it will wait forever for
-                    # EOF. use the StreamReader buffer directly instead.
-                    output = (
-                        self._process.stdout._buffer.decode()
-                    )  # pyright: ignore[reportAttributeAccessIssue]
-                    if self._sentinel in output:
-                        # strip the sentinel and break
-                        output = output[: output.index(self._sentinel)]
-                        break
+                self._process.stdin.write(
+                    # Keep the marker descriptors out of commands and their children.
+                    (
+                        f"{{\n:\n{command}\n}} 9>&- 8>&-\n"
+                        f"builtin printf '\\n%s\\n' '{marker}' >&9\n"
+                        f"builtin printf '\\n%s\\n' '{marker}' >&8\n"
+                    ).encode()
+                )
+                await self._process.stdin.drain()
+                output, error = await asyncio.gather(*readers)
         except asyncio.TimeoutError:
-            self._timed_out = True
+            self._requires_restart = True
             raise ToolError(
                 f"timed out: bash has not returned in {self._timeout} seconds and must be restarted",
             ) from None
+        except (asyncio.CancelledError, ToolError):
+            self._requires_restart = True
+            raise
+        except (BrokenPipeError, ConnectionResetError):
+            self._requires_restart = True
+            raise ToolError("bash input stream closed and must be restarted") from None
+        finally:
+            for reader in readers:
+                if not reader.done():
+                    reader.cancel()
+            await asyncio.gather(*readers, return_exceptions=True)
 
-        if output.endswith("\n"):
-            output = output[:-1]
-
-        error = (
-            self._process.stderr._buffer.decode()
-        )  # pyright: ignore[reportAttributeAccessIssue]
-        if error.endswith("\n"):
-            error = error[:-1]
-
-        # clear the buffers so that the next output can be read correctly
-        self._process.stdout._buffer.clear()  # pyright: ignore[reportAttributeAccessIssue]
-        self._process.stderr._buffer.clear()  # pyright: ignore[reportAttributeAccessIssue]
-
-        return CLIResult(output=output, error=error)
+        return CLIResult(
+            output=output.decode().removesuffix("\n"),
+            error=error.decode().removesuffix("\n"),
+        )
 
 
 class Bash(BaseTool):
