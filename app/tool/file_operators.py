@@ -1,6 +1,8 @@
 """File operation interfaces and implementations for local and sandbox environments."""
 
 import asyncio
+import os
+import signal
 from pathlib import Path
 from typing import Optional, Protocol, Tuple, Union, runtime_checkable
 
@@ -71,7 +73,10 @@ class LocalFileOperator(FileOperator):
     ) -> Tuple[int, str, str]:
         """Run a shell command locally."""
         process = await asyncio.create_subprocess_shell(
-            cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=os.name == "posix",
         )
 
         try:
@@ -83,14 +88,23 @@ class LocalFileOperator(FileOperator):
                 stdout.decode(),
                 stderr.decode(),
             )
-        except asyncio.TimeoutError as exc:
+        except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
             try:
-                process.kill()
+                if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGKILL)
+                elif process.returncode is None:
+                    process.kill()
             except ProcessLookupError:
                 pass
-            raise TimeoutError(
-                f"Command '{cmd}' timed out after {timeout} seconds"
-            ) from exc
+            try:
+                await asyncio.wait_for(process.communicate(), timeout=1)
+            except asyncio.TimeoutError:
+                pass
+            if isinstance(exc, asyncio.TimeoutError):
+                raise TimeoutError(
+                    f"Command '{cmd}' timed out after {timeout} seconds"
+                ) from exc
+            raise
 
 
 class SandboxFileOperator(FileOperator):
