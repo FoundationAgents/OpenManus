@@ -72,6 +72,9 @@ class TokenCounter:
         3. Count 512px tiles (170 tokens each)
         4. Add 85 tokens
         """
+        image_url = image_item.get("image_url")
+        if isinstance(image_url, dict):
+            image_item = {**image_item, **image_url}
         detail = image_item.get("detail", "medium")
 
         # For low detail, always return fixed token count
