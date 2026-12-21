@@ -102,6 +102,8 @@ temperature = 0.0                          # Controls randomness for vision mode
 #cpu_limit = 2.0
 #timeout = 300
 #network_enabled = true
+#privileged = false  # only enable explicitly; re-grants container capabilities
+#user = "1000:1000"  # unset keeps the container's configured user
 
 # MCP (Model Context Protocol) configuration
 [mcp]

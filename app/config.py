@@ -103,6 +103,16 @@ class SandboxSettings(BaseModel):
     network_enabled: bool = Field(
         False, description="Whether network access is allowed"
     )
+    privileged: bool = Field(
+        False,
+        description="Whether sandbox sessions run with extended privileges; "
+        "only enable explicitly, as it re-grants container capabilities",
+    )
+    user: Optional[str] = Field(
+        None,
+        description="User sandbox sessions run as; None keeps the "
+        "container's configured user instead of forcing root",
+    )
 
 
 class DaytonaSettings(BaseModel):
