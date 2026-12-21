@@ -17,14 +17,27 @@ from docker.models.containers import Container
 
 
 class DockerSession:
-    def __init__(self, container_id: str) -> None:
+    def __init__(
+        self,
+        container_id: str,
+        privileged: bool = False,
+        user: Optional[str] = None,
+    ) -> None:
         """Initializes a Docker session.
 
         Args:
             container_id: ID of the Docker container.
+            privileged: Whether to run the session with extended privileges.
+                Defaults to False so a hardened container (for example one
+                started with ``--cap-drop=ALL``) is not silently re-granted
+                full capabilities; only enable it explicitly.
+            user: User to run the session as. Defaults to None, which keeps
+                the container's configured user instead of forcing root.
         """
         self.api = APIClient()
         self.container_id = container_id
+        self.privileged = privileged
+        self.user = user
         self.exec_id = None
         self.socket = None
 
@@ -47,6 +60,9 @@ class DockerSession:
             "exec bash --norc --noprofile",
         ]
 
+        exec_kwargs: Dict[str, object] = {}
+        if self.user is not None:
+            exec_kwargs["user"] = self.user
         exec_data = self.api.exec_create(
             self.container_id,
             startup_command,
@@ -54,9 +70,9 @@ class DockerSession:
             tty=True,
             stdout=True,
             stderr=True,
-            privileged=True,
-            user="root",
+            privileged=self.privileged,
             environment={**env_vars, "TERM": "dumb", "PS1": "$ ", "PROMPT_COMMAND": ""},
+            **exec_kwargs,
         )
         self.exec_id = exec_data["Id"]
 
@@ -255,6 +271,8 @@ class AsyncDockerizedTerminal:
         working_dir: str = "/workspace",
         env_vars: Optional[Dict[str, str]] = None,
         default_timeout: int = 60,
+        privileged: bool = False,
+        user: Optional[str] = None,
     ) -> None:
         """Initializes an asynchronous terminal for Docker containers.
 
@@ -263,6 +281,10 @@ class AsyncDockerizedTerminal:
             working_dir: Working directory inside the container.
             env_vars: Environment variables to set.
             default_timeout: Default command execution timeout in seconds.
+            privileged: Whether sessions run with extended privileges.
+                Defaults to False; only enable it explicitly.
+            user: User sessions run as. Defaults to None, which keeps the
+                container's configured user instead of forcing root.
         """
         self.client = docker.from_env()
         self.container = (
@@ -273,6 +295,8 @@ class AsyncDockerizedTerminal:
         self.working_dir = working_dir
         self.env_vars = env_vars or {}
         self.default_timeout = default_timeout
+        self.privileged = privileged
+        self.user = user
         self.session = None
 
     async def init(self) -> None:
@@ -285,7 +309,9 @@ class AsyncDockerizedTerminal:
         """
         await self._ensure_workdir()
 
-        self.session = DockerSession(self.container.id)
+        self.session = DockerSession(
+            self.container.id, privileged=self.privileged, user=self.user
+        )
         await self.session.create(self.working_dir, self.env_vars)
 
     async def _ensure_workdir(self) -> None:
@@ -308,8 +334,11 @@ class AsyncDockerizedTerminal:
         Returns:
             Tuple of (exit_code, output).
         """
+        exec_kwargs: Dict[str, object] = {"privileged": self.privileged}
+        if self.user is not None:
+            exec_kwargs["user"] = self.user
         result = await asyncio.to_thread(
-            self.container.exec_run, cmd, environment=self.env_vars
+            self.container.exec_run, cmd, environment=self.env_vars, **exec_kwargs
         )
         return result.exit_code, result.output.decode("utf-8")
 
