@@ -1,6 +1,7 @@
 import asyncio
 import io
 import os
+import posixpath
 import tarfile
 import tempfile
 import uuid
@@ -230,26 +231,49 @@ class DockerSandbox:
             raise RuntimeError(f"Failed to write file: {e}")
 
     def _safe_resolve_path(self, path: str) -> str:
-        """Safely resolves container path, preventing path traversal.
+        """Safely resolves container path, preventing path traversal and escape.
 
         Args:
             path: Original path.
 
         Returns:
-            Resolved absolute path.
+            Resolved absolute path confined within allowed sandbox directories.
 
         Raises:
-            ValueError: If path contains potentially unsafe patterns.
+            ValueError: If path contains unsafe patterns or resolves outside allowed roots.
         """
-        # Check for path traversal attempts
-        if ".." in path.split("/"):
+        if not path or "\x00" in path:
             raise ValueError("Path contains potentially unsafe patterns")
 
-        resolved = (
-            os.path.join(self.config.work_dir, path)
-            if not os.path.isabs(path)
-            else path
+        normalized_input = path.replace("\\", "/")
+        if ".." in normalized_input.split("/"):
+            raise ValueError("Path contains potentially unsafe patterns")
+
+        work_dir = posixpath.normpath(self.config.work_dir.replace("\\", "/"))
+        allowed_roots = [work_dir]
+        for container_path in (getattr(self, "volume_bindings", None) or {}).values():
+            if container_path:
+                norm_mount = posixpath.normpath(container_path.replace("\\", "/"))
+                if norm_mount not in allowed_roots:
+                    allowed_roots.append(norm_mount)
+
+        candidate = (
+            normalized_input
+            if posixpath.isabs(normalized_input)
+            else posixpath.join(work_dir, normalized_input)
         )
+        resolved = posixpath.normpath(candidate)
+
+        if not any(
+            resolved.startswith("/")
+            if root == "/"
+            else (resolved == root or resolved.startswith(root + "/"))
+            for root in allowed_roots
+        ):
+            raise ValueError(
+                f"Path resolves outside allowed sandbox directories: {path}"
+            )
+
         return resolved
 
     async def copy_from(self, src_path: str, dst_path: str) -> None:
