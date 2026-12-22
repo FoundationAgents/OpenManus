@@ -98,11 +98,11 @@ async def test_local_error_handling(local_client: LocalSandboxClient):
     await local_client.create()
 
     with pytest.raises(Exception) as exc:
-        await local_client.read_file("/nonexistent.txt")
+        await local_client.read_file("/workspace/nonexistent.txt")
     assert "not found" in str(exc.value).lower()
 
     with pytest.raises(Exception) as exc:
-        await local_client.copy_from("/nonexistent.txt", "local.txt")
+        await local_client.copy_from("/workspace/nonexistent.txt", "local.txt")
     assert "not found" in str(exc.value).lower()
 
 
