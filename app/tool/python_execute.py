@@ -30,6 +30,12 @@ class PythonExecute(BaseTool):
             exec(code, safe_globals, safe_globals)
             result_dict["observation"] = output_buffer.getvalue()
             result_dict["success"] = True
+        except SystemExit as e:
+            success = e.code is None or (isinstance(e.code, int) and e.code == 0)
+            result_dict["observation"] = output_buffer.getvalue()
+            if not success:
+                result_dict["observation"] += f"SystemExit: {e.code}"
+            result_dict["success"] = success
         except Exception as e:
             result_dict["observation"] = str(e)
             result_dict["success"] = False
