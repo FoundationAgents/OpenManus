@@ -1,5 +1,6 @@
 """File and directory manipulation tool with sandbox support."""
 
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, DefaultDict, List, Literal, Optional, get_args
@@ -301,13 +302,15 @@ class StrReplaceEditor(BaseTool):
                 f"No replacement was performed, old_str `{old_str}` did not appear verbatim in {path}."
             )
         elif occurrences > 1:
-            # Find line numbers of occurrences
-            file_content_lines = file_content.split("\n")
-            lines = [
-                idx + 1
-                for idx, line in enumerate(file_content_lines)
-                if old_str in line
-            ]
+            # Track start lines without rescanning the file prefix for each match.
+            lines = []
+            line = 1
+            previous = 0
+            for match in re.finditer(re.escape(old_str), file_content):
+                line += file_content.count("\n", previous, match.start())
+                previous = match.start()
+                if not lines or lines[-1] != line:
+                    lines.append(line)
             raise ToolError(
                 f"No replacement was performed. Multiple occurrences of old_str `{old_str}` "
                 f"in lines {lines}. Please ensure it is unique"
