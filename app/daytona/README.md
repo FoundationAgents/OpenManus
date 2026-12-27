@@ -5,7 +5,9 @@
 
 ## Prerequisites
 - conda activate 'Your OpenManus python env'
-- pip install daytona==0.21.8 structlog==25.4.0
+- pip install daytona==0.244.0 structlog==25.4.0
+
+> `daytona` 0.21.8 no longer works with the hosted API, and 2.x moved the sandbox classes to `daytona.v0`. Use 0.244.0 with this code.
 
 
 
