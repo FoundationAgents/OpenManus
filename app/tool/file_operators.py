@@ -47,14 +47,18 @@ class LocalFileOperator(FileOperator):
     async def read_file(self, path: PathLike) -> str:
         """Read content from a local file."""
         try:
-            return Path(path).read_text(encoding=self.encoding)
+            # newline="" disables universal-newline translation so CRLF
+            # files round-trip unchanged through read/write (see #1530).
+            with open(path, encoding=self.encoding, newline="") as f:
+                return f.read()
         except Exception as e:
             raise ToolError(f"Failed to read {path}: {str(e)}") from None
 
     async def write_file(self, path: PathLike, content: str) -> None:
         """Write content to a local file."""
         try:
-            Path(path).write_text(content, encoding=self.encoding)
+            with open(path, "w", encoding=self.encoding, newline="") as f:
+                f.write(content)
         except Exception as e:
             raise ToolError(f"Failed to write to {path}: {str(e)}") from None
 
