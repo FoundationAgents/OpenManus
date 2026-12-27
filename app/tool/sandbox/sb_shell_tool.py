@@ -3,6 +3,7 @@ import time
 from typing import Any, Dict, Optional, TypeVar
 from uuid import uuid4
 
+from app.daytona.logs import extract_session_command_output
 from app.daytona.tool_base import Sandbox, SandboxToolsBase
 from app.tool.base import ToolResult
 from app.utils.logger import logger
@@ -133,7 +134,10 @@ class SandboxShellTool(SandboxToolsBase):
             session_id=session_id, command_id=response.cmd_id
         )
 
-        return {"output": logs, "exit_code": response.exit_code}
+        return {
+            "output": extract_session_command_output(logs),
+            "exit_code": response.exit_code,
+        }
 
     async def _execute_command(
         self,
