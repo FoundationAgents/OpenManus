@@ -57,6 +57,26 @@ def maybe_truncate(
     return content[:truncate_after] + TRUNCATED_MESSAGE
 
 
+def _normalize_newlines(content: str) -> tuple[str, str]:
+    """Return (content with LF endings, the file's dominant newline).
+
+    Editing works on LF-normalized text so ``old_str`` matches regardless
+    of the file's line endings; the dominant newline is restored on write
+    so a CRLF file stays CRLF instead of being rewritten as LF (#1530).
+    """
+    crlf = content.count("\r\n")
+    lf = content.count("\n") - crlf
+    newline = "\r\n" if crlf > lf else "\n"
+    return content.replace("\r\n", "\n"), newline
+
+
+def _restore_newlines(content: str, newline: str) -> str:
+    """Convert LF endings in ``content`` back to ``newline``."""
+    if newline == "\n":
+        return content
+    return content.replace("\r\n", "\n").replace("\n", newline)
+
+
 class StrReplaceEditor(BaseTool):
     """A tool for viewing, creating, and editing files with sandbox support."""
 
@@ -238,8 +258,8 @@ class StrReplaceEditor(BaseTool):
         view_range: Optional[List[int]] = None,
     ) -> CLIResult:
         """Display file content, optionally within a specified line range."""
-        # Read file content
-        file_content = await operator.read_file(path)
+        # Read file content (normalize CRLF for display)
+        file_content, _ = _normalize_newlines(await operator.read_file(path))
         init_line = 1
 
         # Apply view range if specified
@@ -289,10 +309,16 @@ class StrReplaceEditor(BaseTool):
         operator: FileOperator = None,
     ) -> CLIResult:
         """Replace a unique string in a file with a new string."""
-        # Read file content and expand tabs
-        file_content = (await operator.read_file(path)).expandtabs()
-        old_str = old_str.expandtabs()
-        new_str = new_str.expandtabs() if new_str is not None else ""
+        # Read file content, normalize newlines, and expand tabs
+        raw_content = await operator.read_file(path)
+        normalized, newline = _normalize_newlines(raw_content)
+        file_content = normalized.expandtabs()
+        old_str, _ = _normalize_newlines(old_str.expandtabs())
+        new_str = (
+            _normalize_newlines(new_str.expandtabs())[0]
+            if new_str is not None
+            else ""
+        )
 
         # Check if old_str is unique in the file
         occurrences = file_content.count(old_str)
@@ -316,11 +342,13 @@ class StrReplaceEditor(BaseTool):
         # Replace old_str with new_str
         new_file_content = file_content.replace(old_str, new_str)
 
-        # Write the new content to the file
-        await operator.write_file(path, new_file_content)
+        # Write the new content, restoring the file's original newlines
+        await operator.write_file(
+            path, _restore_newlines(new_file_content, newline)
+        )
 
-        # Save the original content to history
-        self._file_history[path].append(file_content)
+        # Save the original content to history (exact bytes for undo)
+        self._file_history[path].append(raw_content)
 
         # Create a snippet of the edited section
         replacement_line = file_content.split(old_str)[0].count("\n")
@@ -345,9 +373,11 @@ class StrReplaceEditor(BaseTool):
         operator: FileOperator = None,
     ) -> CLIResult:
         """Insert text at a specific line in a file."""
-        # Read and prepare content
-        file_text = (await operator.read_file(path)).expandtabs()
-        new_str = new_str.expandtabs()
+        # Read and prepare content (normalize newlines for line handling)
+        raw_text = await operator.read_file(path)
+        normalized, newline = _normalize_newlines(raw_text)
+        file_text = normalized.expandtabs()
+        new_str, _ = _normalize_newlines(new_str.expandtabs())
         file_text_lines = file_text.split("\n")
         n_lines_file = len(file_text_lines)
 
@@ -377,8 +407,10 @@ class StrReplaceEditor(BaseTool):
         new_file_text = "\n".join(new_file_text_lines)
         snippet = "\n".join(snippet_lines)
 
-        await operator.write_file(path, new_file_text)
-        self._file_history[path].append(file_text)
+        await operator.write_file(
+            path, _restore_newlines(new_file_text, newline)
+        )
+        self._file_history[path].append(raw_text)
 
         # Prepare success message
         success_msg = f"The file {path} has been edited. "
@@ -402,7 +434,7 @@ class StrReplaceEditor(BaseTool):
         await operator.write_file(path, old_text)
 
         return CLIResult(
-            output=f"Last edit to {path} undone successfully. {self._make_output(old_text, str(path))}"
+            output=f"Last edit to {path} undone successfully. {self._make_output(_normalize_newlines(old_text)[0], str(path))}"
         )
 
     def _make_output(
