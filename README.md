@@ -148,6 +148,17 @@ base_url = "https://api.openai.com/v1"
 api_key = "sk-..."  # Replace with your actual API key
 ```
 
+To use Jarbird (OpenAI-compatible) instead, point `config/config.toml` at it:
+
+```toml
+[llm]
+model = "anthropic/claude-sonnet-5.6"
+base_url = "https://jarbird.com/api/v1"
+api_key = "..."  # Your Jarbird API key
+```
+
+Ordinary relays can see non-ZDR prompts. Setting `provider.zdr: true` pins sensitive calls to OpenRouter ([details](https://jarbird.com/safety/)).
+
 ## Quick Start
 
 One line for run OpenManus:
